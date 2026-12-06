@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var checking = false
     @State private var serverError: String?
     @State private var cacheSize: Int64 = 0
+    @State private var accountForm: AccountForm?
+    @State private var confirmingLogout = false
 
     private static let cacheLimits: [Int64] = [1 << 30, 2 << 30, 5 << 30, 10 << 30]
 
@@ -18,7 +20,7 @@ struct SettingsView: View {
             @Perception.Bindable var settings = app.settings
             NavigationStack {
                 Form {
-                    AccountSection()
+                    AccountSection(form: $accountForm, confirmingLogout: $confirmingLogout)
                     Section {
                         TextField(Strings.serverPlaceholder, text: $address)
                             .textInputAutocapitalization(.never)
@@ -87,6 +89,7 @@ struct SettingsView: View {
                     address = app.settings.serverAddress
                     cacheSize = await AudioCache.shared.totalSize()
                 }
+                .modifier(AccountPresentations(form: $accountForm, confirmingLogout: $confirmingLogout))
             }
         }
     }

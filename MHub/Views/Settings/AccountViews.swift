@@ -15,11 +15,14 @@ enum AccountForm: String, Identifiable {
 }
 
 /// Settings「账号」: sign-in entries for guests, sync state and sign-out for members.
+/// The sheet and alert these buttons open live outside the Form, in
+/// `AccountPresentations`: a List hands a Section's modifiers to each of its
+/// rows, and on iOS 27 a sheet attached there closes as soon as it opens.
 struct AccountSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
-    @State private var form: AccountForm?
-    @State private var confirmingLogout = false
+    @Binding var form: AccountForm?
+    @Binding var confirmingLogout: Bool
 
     var body: some View {
         WithPerceptionTracking {
@@ -49,7 +52,36 @@ struct AccountSection: View {
                 } footer: {
                     Text(account.error.map(Strings.syncFailed) ?? (account.user == nil ? Strings.accountFooter : Strings.accountLinkedFooter))
                 }
-                .sheet(item: $form) { AccountFormView(form: $0).environment(app) }
+            }
+        }
+    }
+
+    private func syncText(_ account: AccountManager) -> String {
+        if account.sync == .syncing { return Strings.syncing }
+        if !account.pending.isEmpty { return Strings.syncPending(account.pending.count) }
+        return account.sync == .offline ? Strings.syncOffline : Strings.synced
+    }
+}
+
+/// The sign-in sheet and sign-out alert of `AccountSection`, attached outside
+/// the Settings Form.
+struct AccountPresentations: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(PlayerController.self) private var player
+    @Binding var form: AccountForm?
+    @Binding var confirmingLogout: Bool
+
+    func body(content: Content) -> some View {
+        WithPerceptionTracking {
+            let account = app.account!
+            content
+                .sheet(item: $form) { form in
+                    WithPerceptionTracking {
+                        AccountFormView(form: form)
+                            .appEnvironment(app, player)
+                            .macSheetSize(width: 440, height: 380)
+                    }
+                }
                 .alert(Strings.signOut, isPresented: $confirmingLogout) {
                     WithPerceptionTracking {
                         Button(Strings.cancel, role: .cancel) {}
@@ -60,14 +92,7 @@ struct AccountSection: View {
                         Text(account.pending.isEmpty ? Strings.signOutMessage : Strings.signOutPending(account.pending.count))
                     }
                 }
-            }
         }
-    }
-
-    private func syncText(_ account: AccountManager) -> String {
-        if account.sync == .syncing { return Strings.syncing }
-        if !account.pending.isEmpty { return Strings.syncPending(account.pending.count) }
-        return account.sync == .offline ? Strings.syncOffline : Strings.synced
     }
 }
 

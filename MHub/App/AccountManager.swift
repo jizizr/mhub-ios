@@ -105,7 +105,9 @@ final class AccountManager {
     /// Launch and foreground: learn whether the server has accounts, then sync.
     func refresh() async {
         guard let client = client() else { return }
-        if let config = try? await client.authConfig() { self.config = config }
+        // Assign only a change: password AutoFill flips the scene inactive and
+        // back, and an unchanged config should not redraw an open Settings.
+        if let config = try? await client.authConfig(), config != self.config { self.config = config }
         if user != nil { await syncNow() }
     }
 
