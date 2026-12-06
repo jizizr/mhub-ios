@@ -5,29 +5,46 @@ import Security
 import UIKit
 
 /// The session token in the keychain (this device only, after first unlock).
+/// Some re-signed (sideloaded) installs cannot write the keychain; the token
+/// then lives in a file in Application Support, so signing in still sticks.
 final class KeychainSession: SessionStore, @unchecked Sendable {
     private let account = "mhub_session"
     private let lock = NSLock()
+    private let fallback = URL.applicationSupportDirectory.appendingPathComponent("session-token")
+    private var cached: String??
 
     var token: String? {
         get {
             lock.withLock {
-                var item: CFTypeRef?
-                let status = SecItemCopyMatching(query(returning: true) as CFDictionary, &item)
-                guard status == errSecSuccess, let data = item as? Data else { return nil }
-                return String(data: data, encoding: .utf8)
+                if let cached { return cached }
+                let value = readKeychain() ?? (try? String(contentsOf: fallback, encoding: .utf8))
+                cached = .some(value)
+                return value
             }
         }
         set {
             lock.withLock {
+                let value = newValue.flatMap { $0.isEmpty ? nil : $0 }
+                cached = .some(value)
                 SecItemDelete(query(returning: false) as CFDictionary)
-                guard let newValue, !newValue.isEmpty else { return }
+                try? FileManager.default.removeItem(at: fallback)
+                guard let value else { return }
                 var attributes = query(returning: false)
-                attributes[kSecValueData as String] = Data(newValue.utf8)
+                attributes[kSecValueData as String] = Data(value.utf8)
                 attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-                SecItemAdd(attributes as CFDictionary, nil)
+                if SecItemAdd(attributes as CFDictionary, nil) != errSecSuccess {
+                    try? FileManager.default.createDirectory(at: fallback.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? Data(value.utf8).write(to: fallback, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                }
             }
         }
+    }
+
+    private func readKeychain() -> String? {
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query(returning: true) as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     private func query(returning: Bool) -> [String: Any] {
@@ -144,11 +161,19 @@ final class AccountManager {
 
     private func signIn(_ request: (MHubClient) async throws -> LoginResponse) async throws {
         guard let client = client() else { throw APIError.invalidServer }
-        let response = try await request(client)
+        _ = try await request(client)
+        // Only a session the server recognises counts as signed in: a cookie
+        // dropped on the way (proxy, CDN) or not stored must fail here, not
+        // look signed in until the first sync quietly signs out again.
+        guard session.token != nil else { throw SignInError.noSession }
+        guard let user = try await client.me() else {
+            session.token = nil
+            throw SignInError.notRecognised
+        }
         // Until the local playlists have joined the account, no snapshot may
         // replace them: a failed merge is retried by the next sync instead.
         mergePending = true
-        setUser((try? await client.me()) ?? response.user)
+        setUser(user)
         saveQueue([])
         await syncNow()
     }
@@ -192,7 +217,7 @@ final class AccountManager {
             library.replaceAll(LibrarySync.apply(latest.library, pending, now: .now))
             sync = pending.isEmpty ? .synced : .idle
         } catch APIError.http(status: 401, _) {
-            expire()
+            expire(reason: Strings.sessionExpired)
         } catch is CancellationError {
             sync = .idle
         } catch {
@@ -202,19 +227,30 @@ final class AccountManager {
     }
 
     /// The session ended elsewhere (logged out, revoked): back to a local library.
-    private func expire() {
+    /// `reason` stays under the account section so the sign-out is not silent.
+    private func expire(reason: String? = nil) {
         session.token = nil
         mergePending = false
         setUser(nil)
         saveQueue([])
         sync = .idle
-        error = nil
+        error = reason
     }
 
     /// Keeps the playlists on this phone as local ones; unsent edits are dropped.
     func logout() async {
         try? await client()?.logout()
         expire()
+    }
+}
+
+enum SignInError: LocalizedError {
+    case noSession, notRecognised
+    var errorDescription: String? {
+        switch self {
+        case .noSession: Strings.signInNoSession
+        case .notRecognised: Strings.signInNotRecognised
+        }
     }
 }
 

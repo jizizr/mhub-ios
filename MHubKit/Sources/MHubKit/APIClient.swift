@@ -78,8 +78,13 @@ public struct MHubClient: Sendable {
         // Several cookies may be folded into one header with commas; expiry dates contain commas too.
         for part in header.components(separatedBy: "\(sessionCookie)=").dropFirst() {
             let value = String(part.prefix { $0 != ";" && $0 != "," })
-            let attributes = part.lowercased()
-            if attributes.contains("max-age=0") { return "" }
+            // Only this cookie's attributes: a CDN cookie folded after it may
+            // carry its own Max-Age=0.
+            var attributes = Substring(part)
+            if let next = part.range(of: #",\s*[^;,\s=]+="#, options: .regularExpression) {
+                attributes = part[..<next.lowerBound]
+            }
+            if attributes.lowercased().range(of: #"max-age=0+(;|$)"#, options: .regularExpression) != nil { return "" }
             return value
         }
         return nil

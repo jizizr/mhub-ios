@@ -93,6 +93,12 @@ import Testing
         #expect(MHubClient.sessionToken(fromSetCookie: "other=1, mhub_session=xyz; Path=/") == "xyz")
         #expect(MHubClient.sessionToken(fromSetCookie: "mhub_session=; Path=/; Max-Age=0") == "")
         #expect(MHubClient.sessionToken(fromSetCookie: "other=1") == nil)
+        // A CDN cookie folded after the session keeps its own attributes.
+        #expect(MHubClient.sessionToken(fromSetCookie:
+            "mhub_session=tok; Path=/; Max-Age=2592000; Secure, __ct=a; Max-Age=0; Path=/") == "tok")
+        #expect(MHubClient.sessionToken(fromSetCookie:
+            "mhub_session=tok; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Max-Age=0") == "")
+        #expect(MHubClient.sessionToken(fromSetCookie: "mhub_session=tok; Max-Age=0600") == "tok")
     }
 
     @Test func versionsCompareLikeTheContract() throws {
